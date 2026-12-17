@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Render every raster asset from docs/assets/forwiroh-logo.svg.
+# Render every raster asset from docs/assets/gatez-logo.svg.
 # The SVG is the single source of truth; nothing else is hand-edited.
 #
 #   scripts/render-logo.sh [--check]
@@ -9,7 +9,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-svg="$root/docs/assets/forwiroh-logo.svg"
+svg="$root/docs/assets/gatez-logo.svg"
 
 check=0
 [ "${1:-}" = "--check" ] && check=1
@@ -62,13 +62,13 @@ emit() { # emit <source> <dest> [resize]
 }
 
 # README hero image (displayed at 176 px, shipped at 2x).
-emit "$tmp/master_rgb.png" docs/assets/forwiroh-logo.png 512x512
+emit "$tmp/master_rgb.png" docs/assets/gatez-logo.png 512x512
 
 # iOS app icon: opaque 1024, no alpha channel.
 emit "$tmp/master_rgb.png" apps/ios/Forwiroh/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
 # Android launcher: same 1024 master, the platform applies its own mask.
-emit "$tmp/master_rgb.png" apps/android/app/src/main/res/drawable-nodpi/forwiroh_logo.png
+emit "$tmp/master_rgb.png" apps/android/app/src/main/res/drawable-nodpi/gatez_logo.png
 
 if [ "$check" = 1 ] && [ "${stale:-0}" = 1 ]; then
   echo "render-logo: run scripts/render-logo.sh to refresh" >&2

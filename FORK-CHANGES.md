@@ -211,3 +211,5 @@ all networking melepas semua lock dan membatalkan reconnect. Perbaikan ini
 **belum teruji di perangkat fisik** — perilaku Doze dan OEM battery killer
 berbeda-beda per merek HP, jadi uji layar mati lama di HP asli tetap
 diperlukan.
+
+Ikon aplikasi juga diganti: huruf G mint dengan panah ivory melewati gerbangnya di latar teal gelap (`gatez-logo.svg` + raster Android/iOS/README), menggantikan logo F/W upstream.

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/forwiroh-logo.png" width="176" alt="Forwiroh — two linked endpoints" />
+  <img src="docs/assets/gatez-logo.png" width="176" alt="Gatez — a gate with an arrow passing through" />
 </p>
 
 # Gatez
