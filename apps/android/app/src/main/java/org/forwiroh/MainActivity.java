@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
     private boolean bound, refreshing;
     private static final int PRIMARY = 0, SECONDARY = 1, DANGER = 2;
     private LinearLayout peers, tunnels, pending, batterySection;
-    private TextView state, failure;
+    private TextView state, failure, logView;
     private View statusDot;
     private boolean dark;
     private int colorBackground, colorCard, colorText, colorMuted, colorBorder,
@@ -124,6 +124,33 @@ public final class MainActivity extends Activity {
         TextView note = text(tunnelSection, "Socket tunnels run while the networking notification is active. VPN supports private IPv4 split routes only; configure the peer’s VPN policy and Linux TUN first. No full tunnel, IPv6 VPN or SOCKS UDP.");
         note.setTextColor(colorMuted); note.setTextSize(14);
 
+        LinearLayout logSection = section(root, "Log aktivitas");
+        TextView logNote = text(logSection, "Catatan kejadian koneksi untuk diagnosis. Log hanya tersimpan di HP ini (maksimal 500 baris) dan tidak berisi alamat tujuan, undangan pairing, atau isi policy.");
+        logNote.setTextColor(colorMuted); logNote.setTextSize(14);
+        logView = text(logSection, "");
+        logView.setTypeface(Typeface.MONOSPACE); logView.setTextSize(12);
+        logView.setTextColor(colorMuted);
+        button(logSection, "Lihat log lengkap", this::showFullLog);
+        button(logSection, "Salin log", () -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard != null) clipboard.setPrimaryClip(
+                    ClipData.newPlainText("Gatez log", GatezLog.snapshot()));
+            error("");
+        });
+        button(logSection, "Bagikan log", () -> {
+            Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Log Gatez")
+                    .putExtra(Intent.EXTRA_TEXT, GatezLog.snapshot());
+            try { startActivity(Intent.createChooser(share, "Bagikan log Gatez")); }
+            catch (RuntimeException e) { error("Tidak bisa membuka menu bagikan: " + e.getMessage()); }
+        });
+        button(logSection, "Hapus log", DANGER, () -> new AlertDialog.Builder(this)
+                .setTitle("Hapus log?").setMessage("Semua catatan aktivitas akan dihapus dari HP ini.")
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Hapus", (d, w) -> { GatezLog.clear(); updateLogView(); }).show());
+        GatezLog.init(this);
+        updateLogView();
+
         LinearLayout about = section(root, "About Gatez");
         TextView version = text(about, "Android " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ") · Rust " + RustCore.version());
         version.setTextColor(colorMuted); version.setTextSize(14);
@@ -189,8 +216,24 @@ public final class MainActivity extends Activity {
         state.setText(value);
         if (statusDot != null) statusDot.setBackground(oval(dotColor));
     }
+    private void updateLogView() {
+        if (logView == null) return;
+        String tail = GatezLog.tail(30);
+        logView.setText(tail.isEmpty() ? "Belum ada catatan." : tail.trim());
+    }
+    private void showFullLog() {
+        TextView full = new TextView(this);
+        full.setText(GatezLog.snapshot());
+        full.setTypeface(Typeface.MONOSPACE); full.setTextSize(12);
+        full.setTextColor(colorText); full.setTextIsSelectable(true);
+        full.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ScrollView scroll = new ScrollView(this); scroll.addView(full);
+        new AlertDialog.Builder(this).setTitle("Log aktivitas Gatez").setView(scroll)
+                .setPositiveButton("Tutup", null).show();
+    }
     private void refresh() {
         updateBatterySection();
+        updateLogView();
         String serviceError = service == null ? null : service.takeError();
         if (serviceError != null) error(serviceError);
         if (service == null || !service.ready()) { setState("Networking stopped or starting…", 0xffb26a00); peers.removeAllViews(); tunnels.removeAllViews(); pending.removeAllViews(); return; }

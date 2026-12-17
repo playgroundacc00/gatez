@@ -27,6 +27,7 @@ public final class NetworkService extends VpnService {
     private volatile String error;
     private volatile String vpnId;
     private volatile boolean pumping;
+    private volatile long lastAccessLogMs;
     private ParcelFileDescriptor tun;
     private FileOutputStream tunOutput;
     private Thread outgoing, incoming;
@@ -38,7 +39,7 @@ public final class NetworkService extends VpnService {
     private boolean screenReceiverRegistered;
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) reconnectAllNow();
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) { GatezLog.i("reconnect", "Layar menyala, coba sambung ulang"); reconnectAllNow(); }
         }
     };
     // Auto-reconnect state. keepConnected is persisted so a sticky restart
@@ -57,8 +58,8 @@ public final class NetworkService extends VpnService {
     };
     private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
         private void changedNetwork() { main.removeCallbacks(notifyNetwork); main.postDelayed(notifyNetwork, 250); }
-        @Override public void onAvailable(Network network) { changedNetwork(); reconnectAllNow(); }
-        @Override public void onLost(Network network) { changedNetwork(); }
+        @Override public void onAvailable(Network network) { GatezLog.i("network", "Jaringan tersedia"); changedNetwork(); reconnectAllNow(); }
+        @Override public void onLost(Network network) { GatezLog.w("network", "Jaringan hilang"); changedNetwork(); }
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) { changedNetwork(); }
     };
 
@@ -75,6 +76,8 @@ public final class NetworkService extends VpnService {
     }
     @Override public void onCreate() {
         super.onCreate();
+        GatezLog.init(this);
+        GatezLog.i("service", "Networking dimulai");
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("network", "Active networking", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
@@ -114,7 +117,7 @@ public final class NetworkService extends VpnService {
                             JSONObject event = core.event();
                             if (event == null) break;
                             // Event contents (peer IDs, destinations) are never logged.
-                            if (event.has("error")) error = event.optString("error");
+                            if (event.has("error")) { error = event.optString("error"); GatezLog.e("core", error); }
                             onCoreEvent(event);
                             changed();
                         }
@@ -122,6 +125,7 @@ public final class NetworkService extends VpnService {
                 }, "forwiroh-events").start();
                 // Sticky restart after process death: restore peer sessions only.
                 // Tunnels and VPN are never recreated silently.
+                GatezLog.i("service", "Core siap, peer tersimpan: " + keepConnected.size());
                 for (String peer : keepConnected) scheduleReconnect(peer, true, true);
                 changed();
             } catch (Exception e) { report(e); main.post(() -> { shutdown(); stopSelf(); }); }
@@ -169,9 +173,25 @@ public final class NetworkService extends VpnService {
                 .putStringSet(PREF_PEERS, new HashSet<>(keepConnected)).apply();
     }
     private void onCoreEvent(JSONObject event) {
-        String peer = event.optString("peer");
-        if (peer.isEmpty()) return;
         String type = event.optString("event");
+        String peer = event.optString("peer");
+        // Log event kind and short peer only: never destinations or hosts.
+        if ("access_request".equals(type)) {
+            // Throttle: a busy SOCKS peer can open many connections a minute.
+            long now = System.currentTimeMillis();
+            if (now - lastAccessLogMs >= 10_000) {
+                lastAccessLogMs = now;
+                GatezLog.i("access", event.optString("kind", "tcp") + " dari "
+                        + event.optString("name", GatezLog.peer(peer)));
+            }
+        } else if (!type.isEmpty() && !"peers_changed".equals(type)
+                && !"tunnels_changed".equals(type) && !"resync".equals(type)
+                && !"packet_dropped".equals(type)) {
+            String reason = event.optString("reason");
+            GatezLog.i("event", type + (peer.isEmpty() ? "" : " peer=" + GatezLog.peer(peer))
+                    + (reason.isEmpty() ? "" : " reason=" + reason));
+        }
+        if (peer.isEmpty()) return;
         if ("connected".equals(type)) {
             connectedPeers.add(peer);
             intentionallyDisconnected.remove(peer);
@@ -232,15 +252,19 @@ public final class NetworkService extends VpnService {
             request(json("op", "peer_services", "peer", peer), (data, failure) -> {
                 reconnectInFlight.remove(peer);
                 if (failure == null) {
+                    GatezLog.i("reconnect", "Berhasil tersambung peer=" + GatezLog.peer(peer));
                     if (!intentionallyDisconnected.contains(peer)) connectedPeers.add(peer);
                     reconnectAttempts.remove(peer);
                     changed();
                 } else {
+                    GatezLog.w("reconnect", "Gagal peer=" + GatezLog.peer(peer) + ": " + failure);
                     connectedPeers.remove(peer);
                     scheduleReconnect(peer, false, false);
                 }
             });
         };
+        GatezLog.i("reconnect", "Jadwal sambung ulang peer=" + GatezLog.peer(peer)
+                + " dalam " + (delay / 1000) + " dtk (percobaan " + (attempt + 1) + ")");
         reconnectTasks.put(peer, task);
         main.postDelayed(task, delay);
     }
@@ -250,7 +274,7 @@ public final class NetworkService extends VpnService {
     boolean stopped() { return stopping; }
     String vpnId() { return vpnId; }
     private void changed() { main.post(() -> { if (observer != null) observer.run(); }); }
-    private void report(Exception e) { error = e.getMessage() == null ? e.toString() : e.getMessage(); changed(); }
+    private void report(Exception e) { error = e.getMessage() == null ? e.toString() : e.getMessage(); GatezLog.e("service", error); changed(); }
     void request(JSONObject command, Result result) {
         String op = command.optString("op");
         String peer = command.optString("peer");
@@ -274,6 +298,12 @@ public final class NetworkService extends VpnService {
                 try { data = core.command(command); } catch (Exception e) { failure = e.getMessage(); }
                 Object reply = data; String message = failure;
                 main.post(() -> {
+                    if (!"status".equals(op) && !"peer_pending".equals(op)
+                            && !"network_change".equals(op) && !"peer_services".equals(op)) {
+                        if (message == null) GatezLog.i("op", op + " berhasil"
+                                + (peer.isEmpty() ? "" : " peer=" + GatezLog.peer(peer)));
+                        else GatezLog.e("op", op + " gagal: " + message);
+                    }
                     if (message == null && !peer.isEmpty() && manualUse
                             && !intentionallyDisconnected.contains(peer)
                             && keepConnected.add(peer)) persistKeepConnected();
@@ -310,6 +340,7 @@ public final class NetworkService extends VpnService {
                     outgoing = new Thread(() -> pumpOutgoing(session), "forwiroh-tun-read");
                     incoming = new Thread(() -> pumpIncoming(session), "forwiroh-tun-write");
                     outgoing.start(); incoming.start();
+                    GatezLog.i("vpn", "VPN dimulai peer=" + GatezLog.peer(peer));
                 } catch (Exception e) { stopVpnNow(); throw e; }
                 main.post(() -> result.done(null, null));
                 changed();
@@ -370,6 +401,7 @@ public final class NetworkService extends VpnService {
     private void shutdown() {
         if (stopping) return;
         stopping = true;
+        GatezLog.i("service", "Networking dihentikan");
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkChanges);
         main.removeCallbacks(notifyNetwork);
         for (Runnable task : reconnectTasks.values()) main.removeCallbacks(task);

@@ -157,6 +157,28 @@ Auto-upload screenshot dari HP ke galeri `homepage.xo.je`:
   mengaktifkannya berarti setiap screenshot baru meninggalkan HP.
 
 
+Pseudo-mesh lewat hub (ide zainal, 2026-12-17; **belum diputuskan**
+untuk dikerjakan, belum diimplementasikan):
+
+- Model saat ini berpasangan satu-satu, bukan mesh: HP terhubung ke
+  peer `muse` dan (nanti) ke laptop kantor, tetapi `muse` dan laptop
+  tidak saling terhubung lewat HP.
+- Usulan realistis untuk fork ini adalah hub: satu perangkat yang
+  selalu menyala (mis. VM Muse) menjadi pusat. Semua perangkat pairing
+  ke hub, hub memegang daftar anggota, dan koneksi antaranggota
+  diteruskan/diperkenalkan oleh hub sehingga terasa seperti satu
+  jaringan tanpa membangun routing IP virtual ala Tailscale.
+- Syarat keamanan sebelum dikerjakan: izin tetap per peer dan
+  fail-closed (anggota baru tidak otomatis boleh mengakses semua
+  anggota), hub tidak boleh bisa membaca isi koneksi antaranggota
+  (tetap terenkripsi ujung-ke-ujung), dan pencabutan satu anggota harus
+  langsung memutus aksesnya ke semua anggota lain.
+- Mesh sejati (IP virtual per perangkat, routing, TUN di semua
+  perangkat) dinilai di luar cakupan fork ini; untuk kebutuhan itu
+  Tailscale/Headscale/ZeroTier lebih masuk akal.
+- Pemicu mengerjakan: laptop kantor benar-benar ikut ter-pairing,
+  sehingga pairing manual satu-satu mulai terasa repot.
+
 ## Rebrand: Gatez
 
 Fork ini diganti namanya menjadi **Gatez** (dari *gate* = gerbang, HP sebagai gerbang
@@ -215,3 +237,5 @@ diperlukan.
 Ikon aplikasi juga diganti: huruf G mint dengan panah ivory melewati gerbangnya di latar teal gelap (`gatez-logo.svg` + raster Android/iOS/README), menggantikan logo F/W upstream.
 
 APK diterbitkan otomatis ke release publik `gatez-latest` oleh workflow Android, jadi bisa diunduh tanpa login GitHub.
+
+Log aktivitas di aplikasi Android: bagian "Log aktivitas" menampilkan 30 baris terakhir (lihat lengkap, salin, bagikan, hapus), tersimpan di no-backup storage maksimal 500 baris. Yang dicatat: networking mulai/berhenti, core siap, event peer (connected/disconnected/connecting/paired/dll), jadwal+hasil auto-reconnect, jaringan tersedia/hilang, layar menyala, operasi manual berhasil/gagal, jenis akses masuk (socks/tcp/reverse) tanpa alamat tujuan, dan error. Undangan pairing, isi policy, alamat tujuan/host, dan identitas peer penuh tidak pernah masuk log (peer dipotong 8 karakter). Log tidak dikirim ke mana pun kecuali zainal menyalin/membagikannya sendiri.
