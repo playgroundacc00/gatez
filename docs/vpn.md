@@ -61,8 +61,9 @@ The virtual hosts are:
 
 For example, create the forward `iPhone localhost:2222 → server localhost:22`,
 then enable VPN. Connect to `10.250.0.3:2222` from your SSH client. The existing
-listener at `127.0.0.1:2222` also remains available. The all-interfaces checkbox
-still permits connections to the phone's Wi-Fi address from another machine.
+listener at `127.0.0.1:2222` also remains available. Forward listeners are
+loopback-only in this fork, so connections to the phone's Wi-Fi address from
+another machine are not accepted.
 
 The app hands endpoint ownership and saved forwarding/SOCKS/reverse listeners
 to the Packet Tunnel extension. This restarts existing streams once when VPN

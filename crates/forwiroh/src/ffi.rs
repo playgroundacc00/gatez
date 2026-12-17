@@ -472,7 +472,10 @@ mod tests {
                                     name: "other".into(),
                                     device: "test".into(),
                                     addr: other.endpoint.addr(),
-                                    policy: crate::store::Policy::default(),
+                                    policy: crate::store::Policy {
+                                        restricted: false,
+                                        ..crate::store::Policy::default()
+                                    },
                                 },
                             );
                         })

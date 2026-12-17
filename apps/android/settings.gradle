@@ -9,5 +9,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = 'Forwiroh'
+rootProject.name = 'Gatez'
 include ':app'

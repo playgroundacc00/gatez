@@ -1,10 +1,14 @@
 <resources>
     <color name="icon_background">#013C42</color>
-    <string name="app_name">Forwiroh</string>
+    <string name="app_name">Gatez</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#15695E</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#013C42</item>
+        <item name="android:navigationBarColor">#F2F7F6</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#F2F7F6</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

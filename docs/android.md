@@ -61,19 +61,33 @@ access to this Android device. Saving closes existing peer sessions. **Revoke
 trust** removes the peer and terminates sessions.
 
 SOCKS5 listens on loopback; configure a SOCKS-aware application explicitly. It does
-not redirect Android traffic. TCP forwards default to loopback; the explicit
-all-interfaces checkbox exposes a listening port on the LAN without local client
-authentication. Reverse listeners remain loopback-only on the remote peer.
+not redirect Android traffic. TCP forwards, SOCKS and reverse listeners are
+loopback-only; non-loopback listen addresses are rejected because there is no
+local client authentication.
 
 ## Background ownership and identity
 
 One foreground service owns the Rust endpoint for socket tunnels and VPN. The
 notification opens the app and offers **Stop**, including while the UI is bound.
 A denied notification permission does not grant any extra background exemption;
-Android still lists the foreground service in its active-app controls. Service
-restart is non-sticky: after process death, reopen the app and recreate tunnels.
-Android network callbacks notify Iroh when the default network changes. Battery
-restrictions, force stop, and network transitions may still interrupt sessions.
+Android still lists the foreground service in its active-app controls.
+
+While networking is active the service holds a partial wake lock and a Wi-Fi
+lock so Doze/suspend cannot stall the process past the QUIC idle timeout
+(20-second keepalive, 60-second `max_idle_timeout`) and drop peer sessions
+whenever the screen turns off; both locks are released on Stop. The app also
+offers a battery-optimization exemption ("Allow unrestricted battery use")
+while it is not already exempt. Keeping the CPU and Wi-Fi awake costs extra
+battery for as long as networking runs.
+
+Peer sessions auto-reconnect: a peer that drops without a manual
+Disconnect/Revoke is redialled via `peer_services` with 5/15/30/60-second
+backoff, immediately when the screen turns on or the default network returns.
+The set of peers to keep connected is persisted and the service is
+`START_STICKY`, so after process death the peer sessions are restored.
+Tunnels and VPN are still never recreated silently; recreate them after a
+restart. Force stop and aggressive OEM battery killers can still interrupt
+sessions, and screen-off behaviour needs physical-device validation.
 
 The 32-byte Iroh identity is encrypted with an AES-GCM key held in Android
 Keystore. Only authenticated ciphertext and its nonce enter the app's no-backup
@@ -115,5 +129,6 @@ recreation. CI runs these on an API 35 x86_64 emulator after building both ABIs.
 The shared Rust workspace also tests reverse forwarding, SOCKS and VPN datagrams.
 
 Physical-device camera scanning, VPN traffic to a provisioned Linux TUN, Android
-system VPN revocation, and Wi-Fi/cellular transitions need device validation.
+system VPN revocation, Wi-Fi/cellular transitions, and long screen-off periods
+(Doze, wake locks, auto-reconnect) need device validation.
 An APK build or emulator JNI test alone does not establish those results.

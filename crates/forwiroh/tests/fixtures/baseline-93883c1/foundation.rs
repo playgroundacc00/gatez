@@ -3,10 +3,13 @@ use iroh::{EndpointAddr, SecretKey};
 use tokio::io::AsyncWriteExt;
 
 #[test]
-fn saved_policies_default_to_open_paired_access_and_can_enable_restrictions() {
+fn saved_policies_default_to_restricted_access_and_keep_explicit_unrestricted() {
     let legacy: forwiroh::store::Policy =
         serde_json::from_value(serde_json::json!({"services":{"ssh":"127.0.0.1:22"}})).unwrap();
-    assert!(!legacy.restricted);
+    assert!(legacy.restricted);
+    let unrestricted: forwiroh::store::Policy =
+        serde_json::from_value(serde_json::json!({"restricted":false})).unwrap();
+    assert!(!unrestricted.restricted);
     legacy.validate().unwrap();
     let restricted: forwiroh::store::Policy = serde_json::from_value(
         serde_json::json!({"restricted":true,"services":{"ssh":"127.0.0.1:22"}}),

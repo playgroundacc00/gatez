@@ -1377,6 +1377,12 @@ impl Node {
         listen: SocketAddr,
         service: String,
     ) -> Result<String> {
+        // Forward listeners have no local client authentication, so they must
+        // never be reachable from the LAN.
+        ensure!(
+            listen.ip().is_loopback(),
+            "forward listen address must be loopback"
+        );
         let p = self.peer(peer)?;
         let listener = TcpListener::bind(listen).await?;
         let (id, cancel) = self.add_tunnel(

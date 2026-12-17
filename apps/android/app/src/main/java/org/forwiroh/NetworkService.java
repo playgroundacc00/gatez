@@ -1,21 +1,22 @@
 package org.forwiroh;
 
 import android.app.*;
-import android.content.Intent;
+import android.content.*;
 import android.net.VpnService;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.LinkProperties;
+import android.net.wifi.WifiManager;
 import android.os.*;
 import android.system.OsConstants;
 import org.json.*;
 import java.io.*;
-import java.util.Arrays;
+import java.util.*;
 import java.util.concurrent.*;
 
 /** One endpoint owner for the UI, background socket tunnels and optional VPN. */
 public final class NetworkService extends VpnService {
-    static final String STOP = "org.forwiroh.STOP";
+    static final String STOP = "org.gatez.app.STOP";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService lifecycle = Executors.newSingleThreadExecutor();
     private final ThreadPoolExecutor commands = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS,
@@ -30,12 +31,33 @@ public final class NetworkService extends VpnService {
     private FileOutputStream tunOutput;
     private Thread outgoing, incoming;
     private Runnable observer;
+    // Screen-off survival: Doze/suspend would otherwise stall the process past
+    // the QUIC idle timeout and drop every peer session while the screen is off.
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private boolean screenReceiverRegistered;
+    private final BroadcastReceiver screenOn = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) reconnectAllNow();
+        }
+    };
+    // Auto-reconnect state. keepConnected is persisted so a sticky restart
+    // after process death can restore peer sessions (never tunnels/VPN).
+    private static final String PREFS = "gatez-reconnect";
+    private static final String PREF_PEERS = "keep_connected_peers";
+    private static final long[] RECONNECT_BACKOFF_MS = {5_000, 15_000, 30_000, 60_000};
+    private final Set<String> keepConnected = ConcurrentHashMap.newKeySet();
+    private final Set<String> connectedPeers = ConcurrentHashMap.newKeySet();
+    private final Set<String> intentionallyDisconnected = ConcurrentHashMap.newKeySet();
+    private final Set<String> reconnectInFlight = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> reconnectAttempts = new ConcurrentHashMap<>();
+    private final Map<String, Runnable> reconnectTasks = new ConcurrentHashMap<>();
     private final Runnable notifyNetwork = () -> {
         if (ready()) request(json("op", "network_change"), (data, failure) -> { });
     };
     private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
         private void changedNetwork() { main.removeCallbacks(notifyNetwork); main.postDelayed(notifyNetwork, 250); }
-        @Override public void onAvailable(Network network) { changedNetwork(); }
+        @Override public void onAvailable(Network network) { changedNetwork(); reconnectAllNow(); }
         @Override public void onLost(Network network) { changedNetwork(); }
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) { changedNetwork(); }
     };
@@ -58,9 +80,19 @@ public final class NetworkService extends VpnService {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, NetworkService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, "network").setSmallIcon(R.drawable.ic_network)
-                .setContentTitle("Forwiroh networking active").setContentText("Paired peers and tunnels remain available")
+                .setContentTitle("Gatez networking active").setContentText("Paired peers and tunnels remain available")
                 .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build());
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(networkChanges, main);
+        acquireLocks();
+        try {
+            IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33)
+                registerReceiver(screenOn, screenFilter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenOn, screenFilter);
+            screenReceiverRegistered = true;
+        } catch (RuntimeException ignored) { /* reconnect still runs on network return */ }
+        keepConnected.addAll(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getStringSet(PREF_PEERS, Collections.emptySet()));
         lifecycle.execute(() -> {
             try {
                 byte[] key = Identity.load(this);
@@ -81,19 +113,136 @@ public final class NetworkService extends VpnService {
                         while (!stopping) {
                             JSONObject event = core.event();
                             if (event == null) break;
-                            if ("access_request".equals(event.optString("event"))) android.util.Log.i("Forwiroh", event.toString());
+                            // Event contents (peer IDs, destinations) are never logged.
                             if (event.has("error")) error = event.optString("error");
+                            onCoreEvent(event);
                             changed();
                         }
                     } catch (Exception e) { if (!stopping) report(e); }
                 }, "forwiroh-events").start();
+                // Sticky restart after process death: restore peer sessions only.
+                // Tunnels and VPN are never recreated silently.
+                for (String peer : keepConnected) scheduleReconnect(peer, true, true);
                 changed();
             } catch (Exception e) { report(e); main.post(() -> { shutdown(); stopSelf(); }); }
         });
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && STOP.equals(intent.getAction())) { shutdown(); stopSelf(); }
-        return START_NOT_STICKY; // Never silently recreate tunnels or VPN after process death.
+        if (intent != null && STOP.equals(intent.getAction())) {
+            shutdown(); stopSelf();
+            return START_NOT_STICKY;
+        }
+        // Restart after process death so peer sessions can reconnect; tunnels
+        // and VPN are still never recreated silently.
+        return START_STICKY;
+    }
+    private void acquireLocks() {
+        try {
+            PowerManager power = getSystemService(PowerManager.class);
+            if (power != null) {
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Gatez:networking");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (RuntimeException ignored) { wakeLock = null; }
+        try {
+            WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+            if (wifi != null) {
+                int mode = Build.VERSION.SDK_INT >= 29
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL;
+                wifiLock = wifi.createWifiLock(mode, "Gatez:networking");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        } catch (RuntimeException ignored) { wifiLock = null; }
+    }
+    private void releaseLocks() {
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); }
+        catch (RuntimeException ignored) { }
+        wifiLock = null;
+        try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); }
+        catch (RuntimeException ignored) { }
+        wakeLock = null;
+    }
+    private void persistKeepConnected() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putStringSet(PREF_PEERS, new HashSet<>(keepConnected)).apply();
+    }
+    private void onCoreEvent(JSONObject event) {
+        String peer = event.optString("peer");
+        if (peer.isEmpty()) return;
+        String type = event.optString("event");
+        if ("connected".equals(type)) {
+            connectedPeers.add(peer);
+            intentionallyDisconnected.remove(peer);
+            if (keepConnected.add(peer)) persistKeepConnected();
+            reconnectAttempts.remove(peer);
+            cancelReconnect(peer);
+        } else if ("disconnected".equals(type)
+                && event.has("connected") && !event.optBoolean("connected")) {
+            connectedPeers.remove(peer);
+            if ("requested".equals(event.optString("reason"))) {
+                // Authoritative manual disconnect; also cleans up a late
+                // "connected" event that raced with the disconnect request.
+                intentionallyDisconnected.add(peer);
+                reconnectAttempts.remove(peer);
+                cancelReconnect(peer);
+                if (keepConnected.remove(peer)) persistKeepConnected();
+            } else if (keepConnected.contains(peer)
+                    && !intentionallyDisconnected.contains(peer)) {
+                scheduleReconnect(peer, false, false);
+            }
+        }
+    }
+    private void cancelReconnect(String peer) {
+        Runnable task = reconnectTasks.remove(peer);
+        if (task != null) main.removeCallbacks(task);
+    }
+    /** Screen back on / network back: retry now instead of waiting out backoff. */
+    private void reconnectAllNow() {
+        if (stopping) return;
+        for (String peer : keepConnected) {
+            if (intentionallyDisconnected.contains(peer)) continue;
+            reconnectAttempts.put(peer, 0);
+            scheduleReconnect(peer, true, true);
+        }
+    }
+    private void scheduleReconnect(String peer, boolean immediate, boolean force) {
+        if (stopping || intentionallyDisconnected.contains(peer)
+                || !keepConnected.contains(peer)) return;
+        if (!force && connectedPeers.contains(peer)) return;
+        Runnable existing = reconnectTasks.get(peer);
+        if (existing != null) {
+            if (!immediate) return; // one pending attempt per peer is enough
+            main.removeCallbacks(existing);
+            reconnectTasks.remove(peer, existing);
+        }
+        int attempt = reconnectAttempts.getOrDefault(peer, 0);
+        long delay = immediate ? 500
+                : RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)];
+        Runnable task = () -> {
+            reconnectTasks.remove(peer);
+            if (stopping || intentionallyDisconnected.contains(peer)
+                    || !keepConnected.contains(peer)) return;
+            if (!force && connectedPeers.contains(peer)) return;
+            if (!ready()) { scheduleReconnect(peer, false, force); return; }
+            if (!reconnectInFlight.add(peer)) return; // completion reschedules on failure
+            reconnectAttempts.put(peer, attempt + 1);
+            // peer_services dials the peer, so it doubles as the reconnect probe.
+            request(json("op", "peer_services", "peer", peer), (data, failure) -> {
+                reconnectInFlight.remove(peer);
+                if (failure == null) {
+                    if (!intentionallyDisconnected.contains(peer)) connectedPeers.add(peer);
+                    reconnectAttempts.remove(peer);
+                    changed();
+                } else {
+                    connectedPeers.remove(peer);
+                    scheduleReconnect(peer, false, false);
+                }
+            });
+        };
+        reconnectTasks.put(peer, task);
+        main.postDelayed(task, delay);
     }
     void observe(Runnable listener) { observer = listener; }
     boolean ready() { return core != null && !stopping; }
@@ -103,13 +252,33 @@ public final class NetworkService extends VpnService {
     private void changed() { main.post(() -> { if (observer != null) observer.run(); }); }
     private void report(Exception e) { error = e.getMessage() == null ? e.toString() : e.getMessage(); changed(); }
     void request(JSONObject command, Result result) {
+        String op = command.optString("op");
+        String peer = command.optString("peer");
+        boolean manualDisconnect = "peer_disconnect".equals(op) || "peer_revoke".equals(op);
+        boolean manualUse = "peer_services".equals(op) || "forward".equals(op)
+                || "reverse_start".equals(op) || "socks_start".equals(op);
+        if (!peer.isEmpty() && manualDisconnect) {
+            // The user asked for this disconnect: never auto-reconnect it.
+            intentionallyDisconnected.add(peer);
+            connectedPeers.remove(peer);
+            reconnectAttempts.remove(peer);
+            cancelReconnect(peer);
+            if (keepConnected.remove(peer)) persistKeepConnected();
+        } else if (!peer.isEmpty() && manualUse) {
+            intentionallyDisconnected.remove(peer);
+        }
         if (!ready()) { result.done(null, "Networking is not ready"); return; }
         try {
             commands.execute(() -> {
                 Object data = null; String failure = null;
                 try { data = core.command(command); } catch (Exception e) { failure = e.getMessage(); }
                 Object reply = data; String message = failure;
-                main.post(() -> result.done(reply, message));
+                main.post(() -> {
+                    if (message == null && !peer.isEmpty() && manualUse
+                            && !intentionallyDisconnected.contains(peer)
+                            && keepConnected.add(peer)) persistKeepConnected();
+                    result.done(reply, message);
+                });
             });
         } catch (RejectedExecutionException e) { result.done(null, "Too many pending requests"); }
     }
@@ -123,7 +292,7 @@ public final class NetworkService extends VpnService {
                 JSONObject info = (JSONObject)core.command(json("op", "vpn_start", "peer", peer, "routes", routes));
                 vpnId = info.getString("id");
                 try {
-                    Builder builder = new Builder().setSession("Forwiroh").setMtu(info.getInt("mtu"))
+                    Builder builder = new Builder().setSession("Gatez").setMtu(info.getInt("mtu"))
                             .addAddress(info.getString("local_ip"), 32)
                             .allowFamily(OsConstants.AF_INET6) // IPv6 remains on the underlying network.
                             // Keep every core socket outside VPN, including private peer endpoints.
@@ -203,6 +372,15 @@ public final class NetworkService extends VpnService {
         stopping = true;
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkChanges);
         main.removeCallbacks(notifyNetwork);
+        for (Runnable task : reconnectTasks.values()) main.removeCallbacks(task);
+        reconnectTasks.clear();
+        reconnectInFlight.clear();
+        reconnectAttempts.clear();
+        if (screenReceiverRegistered) {
+            try { unregisterReceiver(screenOn); } catch (RuntimeException ignored) { }
+            screenReceiverRegistered = false;
+        }
+        releaseLocks();
         observer = null;
         commands.shutdownNow();
         // Wake a pairing/VPN negotiation already blocking the lifecycle executor.

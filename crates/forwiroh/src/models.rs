@@ -4,10 +4,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_restricted() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PeerPolicy {
-    #[serde(default)]
+    /// Fail closed, matching `store::Policy`: only an explicit
+    /// `"restricted": false` means unrestricted access.
+    #[serde(default = "default_restricted")]
     pub restricted: bool,
     #[serde(default)]
     pub services: BTreeMap<String, String>,
@@ -21,6 +27,19 @@ pub struct PeerPolicy {
     pub vpn: Option<VpnPolicy>,
     #[serde(flatten)]
     additional: BTreeMap<String, Value>,
+}
+impl Default for PeerPolicy {
+    fn default() -> Self {
+        Self {
+            restricted: true,
+            services: BTreeMap::new(),
+            socks_networks: Vec::new(),
+            socks_ports: Vec::new(),
+            reverse_ports: Vec::new(),
+            vpn: None,
+            additional: BTreeMap::new(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

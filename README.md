@@ -2,7 +2,9 @@
   <img src="docs/assets/forwiroh-logo.png" width="176" alt="Forwiroh — two linked endpoints" />
 </p>
 
-# Forwiroh
+# Gatez
+
+Gatez is a personal fork of [Forwiroh](https://github.com/trufae/forwiroh) (MIT), renamed and hardened; the pairing protocol and internal crate names remain upstream-compatible.
 
 **Reach services on your own devices, wherever you are.**
 
@@ -311,7 +313,6 @@ In the phone app, choose the `home` peer and create a **TCP forward**:
 | --- | --- |
 | Local listening port | `2222` |
 | Remote destination / service | `ssh` |
-| Listen on all interfaces | Off |
 
 Now point an SSH client **on the phone** at `127.0.0.1`, port `2222`. Forwiroh carries
 that TCP connection to SSH on the home computer. The destination's `127.0.0.1`
@@ -428,12 +429,12 @@ To grant several kinds of access, save a policy such as this and apply it with
 Saving a policy closes existing sessions so removed grants take effect immediately.
 With SOCKS restrictions enabled, both network and port must be granted; every
 resolved address is checked before connecting to that numeric address. Include
-`"restricted": true` in edited policies to apply the allowlists. Legacy policies
-that omit that field decode as unrestricted.
+`"restricted": true` in edited policies to apply the allowlists. Policies that
+omit that field decode as restricted (fail closed); unrestricted access requires
+an explicit `"restricted": false`.
 
-Local forwarding listeners default to loopback. The mobile all-interfaces option
-(`0.0.0.0`) lets other LAN devices use that port without local authentication;
-enable it only when intended. SOCKS and reverse listeners remain loopback-only.
+Forwarding, SOCKS and reverse listeners are loopback-only: they have no local
+client authentication, so non-loopback listen addresses are rejected.
 Use unprivileged listening ports, such as 2222, 8080 or 1080.
 
 ## Optional VPN setup

@@ -29,7 +29,7 @@ fn successful_response_fixtures_are_tolerant_and_keep_policy_extensions() {
     );
     assert_eq!(encoded["vpn"]["future_permission"], false);
     let legacy: PeerPolicy = serde_json::from_value(fixtures["policy_legacy"].clone()).unwrap();
-    assert!(!legacy.restricted);
+    assert!(legacy.restricted);
     assert!(legacy.socks_ports.is_empty());
     // Adding backend policy fields requires an explicit schema/version review.
     assert_eq!(forwiroh::POLICY_SCHEMA_VERSION, 1);

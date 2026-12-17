@@ -119,7 +119,8 @@ aliases, malformed JSON, field validation and unavailable backends.
 `crates/forwiroh/tests/fixtures/control-success.json` is shared by Rust and Swift. It freezes
 legacy and current status, invitation, pending pairing, VPN and event shapes.
 Optional additions and unknown event names are accepted. Missing legacy policy
-lists default to empty and `restricted` defaults to false, preserving v1 behavior.
+lists default to empty and `restricted` defaults to true (fail closed);
+unrestricted access requires an explicit `"restricted": false`.
 Owned Rust and Swift policy models retain unknown fields, including nested VPN
 fields, when decoded and re-encoded. They do not grant those unknown permissions.
 

@@ -34,6 +34,16 @@ pub(crate) fn policy_revision(policy: &Policy) -> Result<String> {
 #[cfg(test)]
 mod policy_contract_tests {
     #[test]
+    fn policy_defaults_fail_closed_but_explicit_unrestricted_is_kept() {
+        assert!(super::Policy::default().restricted);
+        let missing: super::Policy = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.restricted);
+        let explicit: super::Policy =
+            serde_json::from_value(serde_json::json!({"restricted": false})).unwrap();
+        assert!(!explicit.restricted);
+    }
+
+    #[test]
     fn legacy_replacements_fail_closed_on_an_unknown_schema() {
         super::check_policy_schema(crate::POLICY_SCHEMA_VERSION).unwrap();
         let error = super::check_policy_schema(crate::POLICY_SCHEMA_VERSION + 1).unwrap_err();
@@ -44,11 +54,18 @@ mod policy_contract_tests {
     }
 }
 
-#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+fn default_restricted() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    /// Paired peers may access any TCP destination unless restrictions are enabled.
-    #[serde(default)]
+    /// Fail closed: a missing `restricted` field means the peer may only use
+    /// explicitly granted services. Unrestricted access (any TCP/SOCKS
+    /// destination, any reverse port) requires an explicit
+    /// `"restricted": false` in the stored policy.
+    #[serde(default = "default_restricted")]
     pub restricted: bool,
     #[serde(default)]
     pub services: BTreeMap<String, String>,
@@ -61,6 +78,18 @@ pub struct Policy {
     pub reverse_ports: Vec<u16>,
     #[serde(default)]
     pub vpn: Option<VpnPolicy>,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            restricted: true,
+            services: BTreeMap::new(),
+            socks_networks: Vec::new(),
+            socks_ports: Vec::new(),
+            reverse_ports: Vec::new(),
+            vpn: None,
+        }
+    }
 }
 impl Policy {
     pub(crate) fn pairing_access(&self) -> String {

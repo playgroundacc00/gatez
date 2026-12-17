@@ -91,7 +91,10 @@ async fn pairing_policy_applies_before_either_peer_can_access_services() {
 #[tokio::test(flavor = "current_thread")]
 async fn pairing_policy_changes_invalidate_pending_and_queued_approvals() {
     let (_a, _b, home, phone) = nodes().await;
-    let original = Policy::default();
+    let original = Policy {
+        restricted: false,
+        ..Policy::default()
+    };
     let restricted = Policy {
         restricted: true,
         ..Default::default()
@@ -325,7 +328,11 @@ async fn pairing_again_persists_the_server_address_after_restart() {
 #[tokio::test]
 async fn paired_access_accepts_selected_tcp_destinations_and_reverse_ports_and_logs_them() {
     let (_a, _b, home, phone) = nodes().await;
-    home.set_pairing_policy(Policy::default()).unwrap();
+    home.set_pairing_policy(Policy {
+        restricted: false,
+        ..Policy::default()
+    })
+    .unwrap();
     let home_id = pair(&home, &phone).await;
     let (target, echo) = echo().await;
     let mut events = home.subscribe();
