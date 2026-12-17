@@ -213,3 +213,5 @@ berbeda-beda per merek HP, jadi uji layar mati lama di HP asli tetap
 diperlukan.
 
 Ikon aplikasi juga diganti: huruf G mint dengan panah ivory melewati gerbangnya di latar teal gelap (`gatez-logo.svg` + raster Android/iOS/README), menggantikan logo F/W upstream.
+
+APK diterbitkan otomatis ke release publik `gatez-latest` oleh workflow Android, jadi bisa diunduh tanpa login GitHub.

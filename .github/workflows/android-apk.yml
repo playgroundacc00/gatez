@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # publish the APK to the rolling gatez-latest release
 
 jobs:
   apk:
@@ -52,3 +52,15 @@ jobs:
           name: Gatez-Android
           path: dist/android/*
           if-no-files-found: error
+      - name: Publish APK to rolling release (public download, no login)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="APK Gatez terbaru dari branch main (commit ${GITHUB_SHA::7}). Unduh gatez-android-arm64-v8a-debug.apk untuk HP Android arm64. Build debug untuk pemakaian pribadi."
+          if gh release view gatez-latest >/dev/null 2>&1; then
+            gh release upload gatez-latest dist/android/* --clobber
+            gh release edit gatez-latest --title "Gatez Android (terbaru)" --notes "$notes"
+          else
+            gh release create gatez-latest dist/android/* --title "Gatez Android (terbaru)" --notes "$notes" --target "$GITHUB_SHA"
+          fi
