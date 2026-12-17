@@ -255,9 +255,9 @@ public final class MainActivity extends Activity {
                             new AlertDialog.Builder(this).setTitle("Peer services").setMessage(data.toString()).setPositiveButton("OK", null).show(); refresh();
                         }); break;
                         case 5: {
-                            EditText name = field("Peer name", peer.optString("name"));
-                            new AlertDialog.Builder(this).setTitle("Rename peer").setView(name).setNegativeButton("Cancel", null)
-                                    .setPositiveButton("Save", (x,w) -> run(json("op", "peer_rename", "peer", id, "name", name.getText().toString().trim()))).show(); break;
+                            EditText nameField = field("Peer name", peer.optString("name"));
+                            new AlertDialog.Builder(this).setTitle("Rename peer").setView(nameField).setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Save", (x,w) -> run(json("op", "peer_rename", "peer", id, "name", nameField.getText().toString().trim()))).show(); break;
                         }
                         case 6: policyDialog(peer); break;
                         case 7: run(json("op", "peer_disconnect", "peer", id)); break;
